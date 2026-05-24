@@ -1,3 +1,17 @@
+/**
+ * Reads an infix expression, converts to postfix, prompts for variable values,
+ * evaluates and outputs the result.
+ *
+ * Exit codes:
+ *   0 - Success
+ *   1 - Syntax error
+ *   2 - Runtime error (e.g. division by zero)
+ *   3 - Logical error
+ *
+ * All prompts/intermediate output -> stderr
+ * Final postfix + result           -> stdout
+ */
+
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -8,473 +22,426 @@
 #include <cctype>
 #include <cstdlib>
 
-enum class TypeOfToken {
+ // ─────────────────────────────────────────────
+ // Token types
+ // ─────────────────────────────────────────────
+enum class TokenType {
     NUMBER,
     VARIABLE,
     OPERATOR,
-    LPAREN,
-    RPAREN
+    LPAREN,   // ( [ {
+    RPAREN    // ) ] }
 };
 
-struct MyToken {
-    TypeOfToken type;
-    std::string val;
+struct Token {
+    TokenType type;
+    std::string value;
 };
 
-bool checkOperator(char ch) {
-    return ch == '+' || ch == '-' || ch == '*' || ch == '/';
+// ─────────────────────────────────────────────
+// Helper: is character a valid operator
+// ─────────────────────────────────────────────
+bool isOperator(char c) {
+    return c == '+' || c == '-' || c == '*' || c == '/';
 }
 
-bool openBracket(char ch) {
-    return ch == '(' || ch == '[' || ch == '{';
+bool isOpenBracket(char c) {
+    return c == '(' || c == '[' || c == '{';
 }
 
-bool closeBracket(char ch) {
-    return ch == ')' || ch == ']' || ch == '}';
+bool isCloseBracket(char c) {
+    return c == ')' || c == ']' || c == '}';
 }
 
-char getOpening(char ch) {
-    if (ch == ')') return '(';
-    if (ch == ']') return '[';
-    if (ch == '}') return '{';
+char matchingOpen(char close) {
+    if (close == ')') return '(';
+    if (close == ']') return '[';
+    if (close == '}') return '{';
     return '\0';
 }
 
-std::vector<MyToken> makeTokens(const std::string& exp) {
-    std::vector<MyToken> arr;
+// ─────────────────────────────────────────────
+// Tokenizer
+// ─────────────────────────────────────────────
+std::vector<Token> tokenize(const std::string& expr) {
+    std::vector<Token> tokens;
 
-    std::string tempStr;
-    for (char ch : exp) {
-        if (!isspace((unsigned char)ch)) tempStr += ch;
+    // Remove all whitespace first
+    std::string s;
+    for (char c : expr) {
+        if (!isspace((unsigned char)c)) s += c;
     }
 
-    size_t idx = 0;
+    size_t i = 0;
+    while (i < s.size()) {
+        char c = s[i];
 
-    while (idx < tempStr.size()) {
-        char ch = tempStr[idx];
-
-        if (isdigit((unsigned char)ch)) {
-            std::string numberPart;
-
-            while (idx < tempStr.size() && isdigit((unsigned char)tempStr[idx])) {
-                numberPart += tempStr[idx++];
+        // Number (integer)
+        if (isdigit((unsigned char)c)) {
+            std::string num;
+            while (i < s.size() && isdigit((unsigned char)s[i])) {
+                num += s[i++];
             }
-
-            arr.push_back({ TypeOfToken::NUMBER, numberPart });
+            tokens.push_back({ TokenType::NUMBER, num });
         }
-
-        else if (isalpha((unsigned char)ch) || ch == '_') {
-            std::string variableName;
-
-            while (idx < tempStr.size() &&
-                (isalnum((unsigned char)tempStr[idx]) || tempStr[idx] == '_')) {
-                variableName += tempStr[idx++];
+        // Variable / identifier (C++ rules: starts with letter or _, then letter/digit/_)
+        else if (isalpha((unsigned char)c) || c == '_') {
+            std::string var;
+            while (i < s.size() && (isalnum((unsigned char)s[i]) || s[i] == '_')) {
+                var += s[i++];
             }
-
-            arr.push_back({ TypeOfToken::VARIABLE, variableName });
+            tokens.push_back({ TokenType::VARIABLE, var });
         }
-
-        else if (checkOperator(ch)) {
-            arr.push_back({ TypeOfToken::OPERATOR, std::string(1, ch) });
-            idx++;
+        // Operator
+        else if (isOperator(c)) {
+            tokens.push_back({ TokenType::OPERATOR, std::string(1, c) });
+            ++i;
         }
-
-        else if (openBracket(ch)) {
-            arr.push_back({ TypeOfToken::LPAREN, std::string(1, ch) });
-            idx++;
+        // Open bracket
+        else if (isOpenBracket(c)) {
+            tokens.push_back({ TokenType::LPAREN, std::string(1, c) });
+            ++i;
         }
-
-        else if (closeBracket(ch)) {
-            arr.push_back({ TypeOfToken::RPAREN, std::string(1, ch) });
-            idx++;
+        // Close bracket
+        else if (isCloseBracket(c)) {
+            tokens.push_back({ TokenType::RPAREN, std::string(1, c) });
+            ++i;
         }
-
         else {
-            std::cerr << "Syntax error: unexpected character '" << ch << "'" << std::endl;
+            std::cerr << "Syntax error: unexpected character '" << c << "'" << std::endl;
             exit(1);
         }
     }
 
-    return arr;
+    return tokens;
 }
 
-void checkTokens(const std::vector<MyToken>& arr) {
-    if (arr.empty()) {
+// ─────────────────────────────────────────────
+// Syntax validation
+// ─────────────────────────────────────────────
+void validateTokens(const std::vector<Token>& tokens) {
+    if (tokens.empty()) {
         std::cerr << "Syntax error: empty expression" << std::endl;
         exit(1);
     }
 
-    TypeOfToken firstType = arr.front().type;
-
-    if (firstType != TypeOfToken::NUMBER &&
-        firstType != TypeOfToken::VARIABLE &&
-        firstType != TypeOfToken::LPAREN) {
-
+    // First token must be NUMBER, VARIABLE, or LPAREN
+    TokenType ft = tokens.front().type;
+    if (ft != TokenType::NUMBER && ft != TokenType::VARIABLE && ft != TokenType::LPAREN) {
         std::cerr << "Syntax error: expression cannot start with '"
-            << arr.front().val << "'" << std::endl;
-
+            << tokens.front().value << "'" << std::endl;
         exit(1);
     }
 
-    TypeOfToken lastType = arr.back().type;
-
-    if (lastType != TypeOfToken::NUMBER &&
-        lastType != TypeOfToken::VARIABLE &&
-        lastType != TypeOfToken::RPAREN) {
-
+    // Last token must be NUMBER, VARIABLE, or RPAREN
+    TokenType lt = tokens.back().type;
+    if (lt != TokenType::NUMBER && lt != TokenType::VARIABLE && lt != TokenType::RPAREN) {
         std::cerr << "Syntax error: expression cannot end with '"
-            << arr.back().val << "'" << std::endl;
-
+            << tokens.back().value << "'" << std::endl;
         exit(1);
     }
 
-    for (size_t i = 0; i + 1 < arr.size(); i++) {
-        TypeOfToken current = arr[i].type;
-        TypeOfToken nextOne = arr[i + 1].type;
+    // Check consecutive tokens for validity
+    for (size_t i = 0; i + 1 < tokens.size(); ++i) {
+        TokenType cur = tokens[i].type;
+        TokenType next = tokens[i + 1].type;
 
-        if ((current == TypeOfToken::NUMBER || current == TypeOfToken::VARIABLE) &&
-            (nextOne == TypeOfToken::NUMBER || nextOne == TypeOfToken::VARIABLE)) {
-
+        // Two operands in a row
+        if ((cur == TokenType::NUMBER || cur == TokenType::VARIABLE) &&
+            (next == TokenType::NUMBER || next == TokenType::VARIABLE)) {
             std::cerr << "Syntax error: missing operator between '"
-                << arr[i].val << "' and '" << arr[i + 1].val << "'" << std::endl;
-
+                << tokens[i].value << "' and '" << tokens[i + 1].value << "'" << std::endl;
             exit(1);
         }
 
-        if (current == TypeOfToken::OPERATOR &&
-            nextOne == TypeOfToken::OPERATOR) {
-
+        // Two operators in a row
+        if (cur == TokenType::OPERATOR && next == TokenType::OPERATOR) {
             std::cerr << "Syntax error: consecutive operators '"
-                << arr[i].val << "' and '" << arr[i + 1].val << "'" << std::endl;
-
+                << tokens[i].value << "' and '" << tokens[i + 1].value << "'" << std::endl;
             exit(1);
         }
 
-        if (current == TypeOfToken::OPERATOR &&
-            nextOne == TypeOfToken::RPAREN) {
-
-            std::cerr << "Syntax error: operator '" << arr[i].val
+        // Operator followed by RPAREN
+        if (cur == TokenType::OPERATOR && next == TokenType::RPAREN) {
+            std::cerr << "Syntax error: operator '" << tokens[i].value
                 << "' before closing bracket" << std::endl;
-
             exit(1);
         }
 
-        if (current == TypeOfToken::LPAREN &&
-            nextOne == TypeOfToken::OPERATOR) {
-
-            std::cerr << "Syntax error: operator '" << arr[i + 1].val
+        // LPAREN followed by operator
+        if (cur == TokenType::LPAREN && next == TokenType::OPERATOR) {
+            std::cerr << "Syntax error: operator '" << tokens[i + 1].value
                 << "' right after opening bracket" << std::endl;
-
             exit(1);
         }
 
-        if ((current == TypeOfToken::NUMBER || current == TypeOfToken::VARIABLE) &&
-            nextOne == TypeOfToken::LPAREN) {
-
+        // Operand followed by LPAREN (e.g. a( )
+        if ((cur == TokenType::NUMBER || cur == TokenType::VARIABLE) &&
+            next == TokenType::LPAREN) {
             std::cerr << "Syntax error: missing operator before '('" << std::endl;
             exit(1);
         }
 
-        if (current == TypeOfToken::RPAREN &&
-            (nextOne == TypeOfToken::NUMBER || nextOne == TypeOfToken::VARIABLE)) {
-
+        // RPAREN followed by operand
+        if (cur == TokenType::RPAREN &&
+            (next == TokenType::NUMBER || next == TokenType::VARIABLE)) {
             std::cerr << "Syntax error: missing operator after closing bracket" << std::endl;
             exit(1);
         }
 
-        if (current == TypeOfToken::RPAREN &&
-            nextOne == TypeOfToken::LPAREN) {
-
+        // RPAREN immediately followed by LPAREN
+        if (cur == TokenType::RPAREN && next == TokenType::LPAREN) {
             std::cerr << "Syntax error: missing operator between brackets" << std::endl;
             exit(1);
         }
 
-        if (current == TypeOfToken::LPAREN &&
-            nextOne == TypeOfToken::RPAREN) {
-
+        // Empty brackets ( )
+        if (cur == TokenType::LPAREN && next == TokenType::RPAREN) {
             std::cerr << "Syntax error: empty brackets" << std::endl;
             exit(1);
         }
     }
 
-    std::stack<char> st;
-
-    for (const MyToken& t : arr) {
-        if (t.type == TypeOfToken::LPAREN) {
-            st.push(t.val[0]);
+    // Bracket matching check
+    std::stack<char> bracketStack;
+    for (const Token& tok : tokens) {
+        if (tok.type == TokenType::LPAREN) {
+            bracketStack.push(tok.value[0]);
         }
-
-        else if (t.type == TypeOfToken::RPAREN) {
-
-            if (st.empty()) {
+        else if (tok.type == TokenType::RPAREN) {
+            if (bracketStack.empty()) {
                 std::cerr << "Syntax error: unmatched closing bracket '"
-                    << t.val << "'" << std::endl;
-
+                    << tok.value << "'" << std::endl;
                 exit(1);
             }
-
-            char topChar = st.top();
-            st.pop();
-
-            if (topChar != getOpening(t.val[0])) {
+            char open = bracketStack.top(); bracketStack.pop();
+            if (open != matchingOpen(tok.value[0])) {
                 std::cerr << "Syntax error: mismatched brackets '"
-                    << topChar << "' and '" << t.val << "'" << std::endl;
-
+                    << open << "' and '" << tok.value << "'" << std::endl;
                 exit(1);
             }
         }
     }
-
-    if (!st.empty()) {
+    if (!bracketStack.empty()) {
         std::cerr << "Syntax error: unmatched opening bracket '"
-            << st.top() << "'" << std::endl;
-
+            << bracketStack.top() << "'" << std::endl;
         exit(1);
     }
 }
 
-int getPriority(const std::string& op) {
+// ─────────────────────────────────────────────
+// Operator precedence
+// ─────────────────────────────────────────────
+int precedence(const std::string& op) {
     if (op == "+" || op == "-") return 1;
     if (op == "*" || op == "/") return 2;
     return 0;
 }
 
-std::vector<MyToken> convertToPostfix(const std::vector<MyToken>& arr) {
-    std::vector<MyToken> ans;
-    std::stack<MyToken> st;
+// ─────────────────────────────────────────────
+// Infix -> Postfix  (Shunting-Yard)
+// ─────────────────────────────────────────────
+std::vector<Token> toPostfix(const std::vector<Token>& tokens) {
+    std::vector<Token> output;
+    std::stack<Token> opStack;
 
-    for (const MyToken& t : arr) {
+    for (const Token& tok : tokens) {
+        switch (tok.type) {
 
-        switch (t.type) {
-
-        case TypeOfToken::NUMBER:
-        case TypeOfToken::VARIABLE:
-            ans.push_back(t);
+        case TokenType::NUMBER:
+        case TokenType::VARIABLE:
+            output.push_back(tok);
             break;
 
-        case TypeOfToken::OPERATOR:
-
-            while (!st.empty() &&
-                st.top().type == TypeOfToken::OPERATOR &&
-                getPriority(st.top().val) >= getPriority(t.val)) {
-
-                ans.push_back(st.top());
-                st.pop();
+        case TokenType::OPERATOR:
+            // Pop operators with >= precedence (all operators are left-associative)
+            while (!opStack.empty() &&
+                opStack.top().type == TokenType::OPERATOR &&
+                precedence(opStack.top().value) >= precedence(tok.value)) {
+                output.push_back(opStack.top());
+                opStack.pop();
             }
-
-            st.push(t);
+            opStack.push(tok);
             break;
 
-        case TypeOfToken::LPAREN:
-            st.push(t);
+        case TokenType::LPAREN:
+            opStack.push(tok);
             break;
 
-        case TypeOfToken::RPAREN: {
-
-            bool ok = false;
-
-            while (!st.empty()) {
-
-                MyToken topToken = st.top();
-                st.pop();
-
-                if (topToken.type == TypeOfToken::LPAREN) {
-
-                    char openCh = topToken.val[0];
-                    char closeCh = t.val[0];
-
-                    if (openCh != getOpening(closeCh)) {
+        case TokenType::RPAREN: {
+            // Pop until matching open bracket
+            bool found = false;
+            while (!opStack.empty()) {
+                Token top = opStack.top(); opStack.pop();
+                if (top.type == TokenType::LPAREN) {
+                    // Verify bracket type matches
+                    char open = top.value[0];
+                    char close = tok.value[0];
+                    if (open != matchingOpen(close)) {
                         std::cerr << "Syntax error: mismatched brackets '"
-                            << openCh << "' and '" << closeCh << "'" << std::endl;
-
+                            << open << "' and '" << close << "'" << std::endl;
                         exit(1);
                     }
-
-                    ok = true;
+                    found = true;
                     break;
                 }
-
-                ans.push_back(topToken);
+                output.push_back(top);
             }
-
-            if (!ok) {
+            if (!found) {
                 std::cerr << "Syntax error: unmatched closing bracket" << std::endl;
                 exit(1);
             }
-
             break;
         }
-
         }
     }
 
-    while (!st.empty()) {
-
-        MyToken topToken = st.top();
-        st.pop();
-
-        if (topToken.type == TypeOfToken::LPAREN ||
-            topToken.type == TypeOfToken::RPAREN) {
-
+    // Drain remaining operators
+    while (!opStack.empty()) {
+        Token top = opStack.top(); opStack.pop();
+        if (top.type == TokenType::LPAREN || top.type == TokenType::RPAREN) {
             std::cerr << "Syntax error: unmatched bracket in expression" << std::endl;
             exit(1);
         }
-
-        ans.push_back(topToken);
+        output.push_back(top);
     }
 
-    return ans;
+    return output;
 }
 
-std::vector<std::string> getVariables(const std::vector<MyToken>& arr) {
-    std::vector<std::string> variables;
-    std::set<std::string> alreadySeen;
-
-    for (const MyToken& t : arr) {
-
-        if (t.type == TypeOfToken::VARIABLE &&
-            alreadySeen.find(t.val) == alreadySeen.end()) {
-
-            alreadySeen.insert(t.val);
-            variables.push_back(t.val);
+// ─────────────────────────────────────────────
+// Collect unique variable names (in order of appearance)
+// ─────────────────────────────────────────────
+std::vector<std::string> collectVariables(const std::vector<Token>& tokens) {
+    std::vector<std::string> vars;
+    std::set<std::string> seen;
+    for (const Token& tok : tokens) {
+        if (tok.type == TokenType::VARIABLE && seen.find(tok.value) == seen.end()) {
+            seen.insert(tok.value);
+            vars.push_back(tok.value);
         }
     }
-
-    return variables;
+    return vars;
 }
 
-double solvePostfix(const std::vector<MyToken>& postfixArr,
-    const std::map<std::string, double>& values) {
+// ─────────────────────────────────────────────
+// Evaluate postfix expression
+// ─────────────────────────────────────────────
+double evaluatePostfix(const std::vector<Token>& postfix,
+    const std::map<std::string, double>& varValues) {
+    std::stack<double> evalStack;
 
-    std::stack<double> st;
-
-    for (const MyToken& t : postfixArr) {
-
-        if (t.type == TypeOfToken::NUMBER) {
-            st.push(std::stod(t.val));
+    for (const Token& tok : postfix) {
+        if (tok.type == TokenType::NUMBER) {
+            evalStack.push(std::stod(tok.value));
         }
-
-        else if (t.type == TypeOfToken::VARIABLE) {
-
-            auto itr = values.find(t.val);
-
-            if (itr == values.end()) {
+        else if (tok.type == TokenType::VARIABLE) {
+            auto it = varValues.find(tok.value);
+            if (it == varValues.end()) {
                 std::cerr << "Runtime error: no value for variable '"
-                    << t.val << "'" << std::endl;
-
+                    << tok.value << "'" << std::endl;
                 exit(2);
             }
-
-            st.push(itr->second);
+            evalStack.push(it->second);
         }
-
-        else if (t.type == TypeOfToken::OPERATOR) {
-
-            if (st.size() < 2) {
+        else if (tok.type == TokenType::OPERATOR) {
+            if (evalStack.size() < 2) {
                 std::cerr << "Syntax error: insufficient operands for operator '"
-                    << t.val << "'" << std::endl;
-
+                    << tok.value << "'" << std::endl;
                 exit(1);
             }
+            double b = evalStack.top(); evalStack.pop();
+            double a = evalStack.top(); evalStack.pop();
 
-            double second = st.top();
-            st.pop();
-
-            double first = st.top();
-            st.pop();
-
-            double answer = 0.0;
-
-            if (t.val == "+") answer = first + second;
-            else if (t.val == "-") answer = first - second;
-            else if (t.val == "*") answer = first * second;
-
-            else if (t.val == "/") {
-
-                if (second == 0.0) {
+            double result = 0.0;
+            if (tok.value == "+") result = a + b;
+            else if (tok.value == "-") result = a - b;
+            else if (tok.value == "*") result = a * b;
+            else if (tok.value == "/") {
+                if (b == 0.0) {
                     std::cerr << "Runtime error: division by zero" << std::endl;
                     exit(2);
                 }
-
-                answer = first / second;
+                result = a / b;
             }
-
-            st.push(answer);
+            evalStack.push(result);
         }
     }
 
-    if (st.size() != 1) {
+    if (evalStack.size() != 1) {
         std::cerr << "Logical error: malformed expression (leftover operands)" << std::endl;
         exit(3);
     }
 
-    return st.top();
+    return evalStack.top();
 }
 
-std::string makePostfixString(const std::vector<MyToken>& postfixArr) {
-    std::string finalAns;
-
-    for (size_t i = 0; i < postfixArr.size(); i++) {
-
-        if (i > 0) finalAns += " ";
-
-        finalAns += postfixArr[i].val;
+// ─────────────────────────────────────────────
+// Build postfix string for output
+// (each token separated by space; no trailing space)
+// ─────────────────────────────────────────────
+std::string postfixString(const std::vector<Token>& postfix) {
+    std::string result;
+    for (size_t i = 0; i < postfix.size(); ++i) {
+        if (i > 0) result += " ";
+        result += postfix[i].value;
     }
-
-    return finalAns;
+    return result;
 }
 
+// ─────────────────────────────────────────────
+// Main
+// ─────────────────────────────────────────────
 int main() {
-
-    std::string inputLine;
-
-    if (!std::getline(std::cin, inputLine)) {
+    // Read the full infix expression line
+    std::string line;
+    if (!std::getline(std::cin, line)) {
         std::cerr << "Syntax error: no input provided" << std::endl;
         return 1;
     }
 
-    std::vector<MyToken> tokenList = makeTokens(inputLine);
+    // Tokenize
+    std::vector<Token> tokens = tokenize(line);
 
-    checkTokens(tokenList);
+    // Validate syntax
+    validateTokens(tokens);
 
-    std::vector<MyToken> postfixExp = convertToPostfix(tokenList);
+    // Convert to postfix
+    std::vector<Token> postfix = toPostfix(tokens);
 
-    if (postfixExp.empty()) {
+    if (postfix.empty()) {
         std::cerr << "Syntax error: expression produced empty postfix" << std::endl;
         return 1;
     }
 
-    std::vector<std::string> variableList = getVariables(tokenList);
+    // Collect variables and prompt for values (stderr)
+    std::vector<std::string> vars = collectVariables(tokens);
+    std::map<std::string, double> varValues;
 
-    std::map<std::string, double> variableValues;
-
-    for (const std::string& variable : variableList) {
-
-        double numberValue;
-
-        std::cerr << "Enter value for " << variable << ": ";
-
-        if (!(std::cin >> numberValue)) {
-
+    for (const std::string& var : vars) {
+        double val;
+        std::cerr << "Enter value for " << var << ": ";
+        if (!(std::cin >> val)) {
             std::cerr << "Runtime error: invalid value entered for variable '"
-                << variable << "'" << std::endl;
-
+                << var << "'" << std::endl;
             return 2;
         }
-
-        variableValues[variable] = numberValue;
+        varValues[var] = val;
     }
 
-    double finalResult = solvePostfix(postfixExp, variableValues);
+    // Evaluate
+    double result = evaluatePostfix(postfix, varValues);
 
-    std::cout << makePostfixString(postfixExp) << std::endl;
+    // Output postfix expression to stdout
+    std::cout << postfixString(postfix) << std::endl;
 
-    if (finalResult == static_cast<long long>(finalResult)) {
-        std::cout << static_cast<long long>(finalResult) << std::endl;
+    // Output result to stdout
+    // Print as integer if it's a whole number, otherwise as double
+    if (result == static_cast<long long>(result)) {
+        std::cout << static_cast<long long>(result) << std::endl;
     }
-
     else {
-        std::cout << finalResult << std::endl;
+        std::cout << result << std::endl;
     }
 
     return 0;
