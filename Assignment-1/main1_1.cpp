@@ -354,9 +354,10 @@ double evaluatePostfix(const std::vector<Token>& postfix,
             double a = evalStack.top(); evalStack.pop();
 
             double result = 0.0;
-            if (tok.value == "+") result = a + b;
-            else if (tok.value == "-") result = a - b;
-            else if (tok.value == "*") result = a * b;
+            // improved readability (explicit blocks for clarity)
+            if (tok.value == "+") { result = a + b; }
+            else if (tok.value == "-") { result = a - b; }
+            else if (tok.value == "*") { result = a * b; }
             else if (tok.value == "/") {
                 if (b == 0.0) {
                     std::cerr << "Runtime error: division by zero" << std::endl;
